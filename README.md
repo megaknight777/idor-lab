@@ -144,3 +144,22 @@ reveal which ids exist.
 - OWASP Top 10 A01:2021 – Broken Access Control
 - OWASP Web Security Testing Guide – Testing for Insecure Direct Object References
 - OWASP ModSecurity Core Rule Set
+
+### Vulnerable version (python vulnerable/app.py)
+
+    $ curl -b cookies.txt 'http://127.0.0.1/bill?uid=2'
+    <h2>Счёт пользователя bob</h2><p>Счет Bob: 500 рублей</p>   # 200
+
+    # modsec_audit.log — custom rule fires, CRS does not:
+    [id "1000001"] [msg "IDOR probe: uid parameter accessed"] [tag "LAB/IDOR"]
+    [file "/etc/modsecurity/idor.conf"] [line "5"]
+
+### Signature attack is blocked (contrast)
+
+    $ curl -b cookies.txt "http://127.0.0.1/bill?uid=2%27%20OR%20%271%27%3D%271"
+    HTTP/1.1 403 Forbidden        # CRS SQLi rule (942xxx)
+
+### Fixed version (python fixed/app.py)
+
+    $ curl -b cookies.txt 'http://127.0.0.1/bill?uid=2'
+    Доступ запрещён               # 403
