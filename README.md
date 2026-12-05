@@ -114,9 +114,11 @@ The different status codes (`200` vs `404`) also let an attacker enumerate valid
 performs **authorization** ("are you allowed to see this object"): it trusts the
 `uid` from the query string and never compares it with the session user.
 To the WAF this is a perfectly normal, well-formed request, and CRS rules are
-signatures for attacks such as SQLi and XSS. IDOR requests therefore leave
-`modsec_audit.log` empty (unless full auditing is on), which is why the custom
-rule in `modsecurity/idor.conf` is added to make `uid` probing visible.
+signatures for attacks such as SQLi and XSS. IDOR requests therefore produce no CRS alert for the attack itself. The only
+CRS hit they cause is the informational rule 920350 (numeric `Host` header),
+which appears simply because the lab is addressed as `127.0.0.1` and is unrelated
+to IDOR. That is why the custom rule in `modsecurity/idor.conf` is added to make
+`uid` probing visible.
 
 ## The fix
 
@@ -131,6 +133,59 @@ reveal which ids exist.
 | `/bill?uid=2` (bob's) | **200** | 403 |
 | `/bill?uid=99` (missing) | 404 | 403 |
 
+## Results
+
+All requests go through the WAF on port 80, logged in as alice.
+
+```bash
+curl -sS -o /dev/null -c cookies.txt -d 'uid=1&pwd=alice123' http://127.0.0.1/login
+for u in 1 2 99; do echo -n "uid=$u -> "; curl -s -o /dev/null -w '%{http_code}\n' -b cookies.txt "http://127.0.0.1/bill?uid=$u"; done
+```
+
+Vulnerable version (`python vulnerable/app.py`):
+
+```
+uid=1 -> 200
+uid=2 -> 200      # another user's bill is returned
+uid=99 -> 404     # reveals which ids do not exist
+```
+
+Fixed version (`python fixed/app.py`):
+
+```
+uid=1 -> 200
+uid=2 -> 403
+uid=99 -> 403
+```
+
+### What the WAF sees
+
+A classic SQL injection payload is blocked by CRS before it reaches Flask:
+
+```
+$ curl -s -o /dev/null -w '%{http_code}\n' -b cookies.txt "http://127.0.0.1/bill?uid=2%27%20OR%20%271%27%3D%271"
+403
+```
+
+Rule IDs recorded in `modsec_audit.log` during the tests: `942100` (SQL injection
+detected), `949110` (inbound anomaly score exceeded, request blocked), `980130`
+(anomaly score summary), `920350` (numeric `Host` header, informational) and the
+custom `1000001`.
+
+The IDOR requests themselves (`/bill?uid=2`) are not blocked or flagged by CRS.
+They are visible only through the custom rule:
+
+```
+ModSecurity: Warning. Pattern match "^[0-9]+$" at ARGS:uid.
+[file "/etc/modsecurity/idor.conf"] [line "5"] [id "1000001"]
+[msg "IDOR probe: uid parameter accessed"] [tag "LAB/IDOR"] [uri "/bill"]
+```
+
+Note: a `403` can come from two places. With the fixed app, `uid=2` returns `403`
+from Flask (authorization check); the SQLi payload returns `403` from ModSecurity
+(rule `949110`). The logs tell them apart: only the ModSecurity block appears
+in `modsec_audit.log` with a `949110` entry and never reaches the Flask log.
+
 ## Limitations
 
 - Data lives in a Python dict, there is no real database.
@@ -144,22 +199,3 @@ reveal which ids exist.
 - OWASP Top 10 A01:2021 – Broken Access Control
 - OWASP Web Security Testing Guide – Testing for Insecure Direct Object References
 - OWASP ModSecurity Core Rule Set
-
-### Vulnerable version (`python vulnerable/app.py`)
-
-    $ curl -b cookies.txt 'http://127.0.0.1/bill?uid=2'
-    <h2>Счёт пользователя bob</h2><p>Счет Bob: 500 рублей</p>   # 200
-
-    # modsec_audit.log — custom rule fires, CRS does not:
-    [id "1000001"] [msg "IDOR probe: uid parameter accessed"] [tag "LAB/IDOR"]
-    [file "/etc/modsecurity/idor.conf"] [line "5"]
-
-### Signature attack is blocked (contrast)
-
-    $ curl -b cookies.txt "http://127.0.0.1/bill?uid=2%27%20OR%20%271%27%3D%271"
-    HTTP/1.1 403 Forbidden        # CRS SQLi rule (942xxx)
-
-### Fixed version (`python fixed/app.py`)
-
-    $ curl -b cookies.txt 'http://127.0.0.1/bill?uid=2'
-    Access denied                 # 403
