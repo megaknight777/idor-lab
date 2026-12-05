@@ -145,7 +145,7 @@ reveal which ids exist.
 - OWASP Web Security Testing Guide – Testing for Insecure Direct Object References
 - OWASP ModSecurity Core Rule Set
 
-### Vulnerable version (python vulnerable/app.py)
+### Vulnerable version (`python vulnerable/app.py`)
 
     $ curl -b cookies.txt 'http://127.0.0.1/bill?uid=2'
     <h2>Счёт пользователя bob</h2><p>Счет Bob: 500 рублей</p>   # 200
@@ -159,7 +159,7 @@ reveal which ids exist.
     $ curl -b cookies.txt "http://127.0.0.1/bill?uid=2%27%20OR%20%271%27%3D%271"
     HTTP/1.1 403 Forbidden        # CRS SQLi rule (942xxx)
 
-### Fixed version (python fixed/app.py)
+### Fixed version (`python fixed/app.py`)
 
     $ curl -b cookies.txt 'http://127.0.0.1/bill?uid=2'
-    Доступ запрещён               # 403
+    Access denied                 # 403
